@@ -72,6 +72,7 @@ function parseJRefDocument(fileContent) {
         return {
             success: true,
             content: finalContent,
+            ast: astRoot,
             errors: []
         };
     } catch (error) {
@@ -93,19 +94,9 @@ function parseJRefDocument(fileContent) {
     }
 }
 
-function extractReferencesWithRanges(fileContent, fileLocation) {
+function extractReferencesWithRanges(fileContent, astRoot, fileLocation) {
     const references = [];
     const lineStarts = buildLineStarts(fileContent);
-
-    const parseErrors = [];
-    const astRoot = parseTree(fileContent, parseErrors, {
-        allowTrailingComma: false,
-        disallowComments: true
-    });
-
-    if (!astRoot || parseErrors.length > 0) {
-        return references;
-    }
 
     function traverseNode(node, path = []) {
         if (!node) {

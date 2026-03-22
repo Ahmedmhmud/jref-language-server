@@ -103,8 +103,9 @@ function processDocument(fileContent, uri) {
     }
 
     const parsedDoc = parseResult.content;
+    const parsedAst = parseResult.ast;
     cache.setDocument(uri, parsedDoc);
-    const references = extractReferencesWithRanges(fileContent, uri);
+    const references = extractReferencesWithRanges(fileContent, parsedAst, uri);
     cache.setReferences(uri, references);
     const currentDocPath = uri.replace('file://', '');
     const diagnostics = validateReferences(references, currentDocPath, rootPaths);
