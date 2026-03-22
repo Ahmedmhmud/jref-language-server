@@ -5,7 +5,7 @@ const {
     TextDocumentSyncKind
 } = require('vscode-languageserver/node');
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const { parseJRefDocument, extractReferences, findReferencePosition } = require('../utils/documentParser');
+const { parseJRefDocument, extractReferencesWithRanges } = require('../utils/documentParser');
 const { resolveReference } = require('../utils/referenceResolver');
 const { cache } = require('../utils/cache');
 
@@ -62,28 +62,13 @@ connection.onDefinition((params) => {
         return null;
     }
 
-    const docText = currentDoc.getText();
     const cursorOffset = currentDoc.offsetAt(params.position);
-
     const matchingRef = references.find((ref) => {
         if (!ref || typeof ref.refValue !== 'string') {
             return false;
         }
 
-        const refPosition = findReferencePosition(docText, ref.refValue);
-        if (!refPosition) {
-            return false;
-        }
-
-        const startOffset = currentDoc.offsetAt({
-            line: refPosition.line,
-            character: refPosition.character
-        });
-
-        const tokenLength = ref.refValue.length + 2;
-        const endOffset = startOffset + tokenLength;
-
-        return cursorOffset >= startOffset && cursorOffset < endOffset;
+        return cursorOffset >= ref.startOffset && cursorOffset < ref.endOffset;
     });
 
     if (!matchingRef) {
@@ -119,11 +104,10 @@ function processDocument(fileContent, uri) {
 
     const parsedDoc = parseResult.content;
     cache.setDocument(uri, parsedDoc);
-    const references = extractReferences(parsedDoc, uri);
+    const references = extractReferencesWithRanges(fileContent, uri);
     cache.setReferences(uri, references);
-
     const currentDocPath = uri.replace('file://', '');
-    const diagnostics = validateReferences(fileContent, references, currentDocPath, rootPaths);
+    const diagnostics = validateReferences(references, currentDocPath, rootPaths);
     sendDiagnostics(uri, diagnostics);
 }
 
@@ -134,7 +118,7 @@ function sendDiagnostics(uri, diagnostics = []) {
     });
 }
 
-function validateReferences(fileContent, references, currentDocPath, allowedRoots) {
+function validateReferences(references, currentDocPath, allowedRoots) {
     const diagnostics = [];
 
     for (const ref of references) {
@@ -143,18 +127,9 @@ function validateReferences(fileContent, references, currentDocPath, allowedRoot
             continue;
         }
 
-        const refPosition = findReferencePosition(fileContent, ref.refValue);
-        const line = refPosition ? refPosition.line : 0;
-        const character = refPosition
-            ? (typeof refPosition.character === 'number' ? refPosition.character : refPosition.column)
-            : 0;
-
         diagnostics.push({
             severity: 1,
-            range: {
-                start: { line, character },
-                end: { line, character: character + 1 }
-            },
+            range: ref.range,
             message: mapResolutionReasonToMessage(resolutionResult.reason, ref.refValue),
             source: 'jref-ls'
         });
@@ -190,10 +165,7 @@ function mapResolutionReasonToMessage(reason, refValue) {
 function mapParseErrorsToDiagnostics(uri, errors) {
     const diagnostics = errors.map((error) => ({
         severity: 1,
-        range: {
-            start: { line: error.line, character: error.column },
-            end: { line: error.line, character: error.column + 1 }
-        },
+        range: error.range,
         message: error.message,
         source: 'jref-ls'
     }));

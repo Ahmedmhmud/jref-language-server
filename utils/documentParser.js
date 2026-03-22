@@ -1,3 +1,5 @@
+const { parseTree, getNodeValue } = require('jsonc-parser');
+
 function parseJRefDocument(fileContent) {
     if (typeof fileContent !== 'string') {
         return {
@@ -6,21 +8,10 @@ function parseJRefDocument(fileContent) {
             errors: [
                 {
                     message: 'Input must be a string',
-                    line: 0,
-                    column: 0
-                }
-            ]
-        };
-    }
-
-    const trimmed = fileContent.trim();
-    if (trimmed.length === 0) {
-        return {
-            success: false,
-            content: null,
-            errors: [
-                {
-                    message: 'Document is empty',
+                    range: {
+                        start: { line: 0, character: 0 },
+                        end: { line: 0, character: 1 }
+                    },
                     line: 0,
                     column: 0
                 }
@@ -29,16 +20,48 @@ function parseJRefDocument(fileContent) {
     }
 
     try {
-        const finalContent = JSON.parse(trimmed);
-        const isValidRoot = finalContent !== null && typeof finalContent === 'object';
+        const parseErrors = [];
+        const astRoot = parseTree(fileContent, parseErrors, {
+            allowTrailingComma: false,
+            disallowComments: true
+        });
+        
+        if (parseErrors.length > 0) {
+            const starts = buildLineStarts(fileContent);
+            const errors = [];
+            for (const error of parseErrors) {
+                const errorRange = offsetLengthToRange(error.offset, error.length || 1, starts);
+                const errorPosition = offsetToPosition(error.offset, starts);
+                errors.push({
+                    message: mapParserErrorToMessage(error.error),
+                    range: {
+                        start: errorRange.start,
+                        end: errorRange.end
+                    },
+                    line: errorPosition.line,
+                    column: errorPosition.character
+                });
+            }
+            return {
+                success: false,
+                content: null,
+                errors
+            };
+        }
 
-        if (!isValidRoot) {
+        const finalContent = getNodeValue(astRoot);
+
+        if (!(finalContent !== null && typeof finalContent === 'object')) {
             return {
                 success: false,
                 content: null,
                 errors: [
                     {
-                        message: 'JRef document root must be a JSON object or array',
+                        message: 'Parsed content must be an object or array',
+                        range: {
+                            start: { line: 0, character: 0 },
+                            end: { line: 0, character: 1 }
+                        },
                         line: 0,
                         column: 0
                     }
@@ -58,6 +81,10 @@ function parseJRefDocument(fileContent) {
             errors: [
                 {
                     message: error.message,
+                    range: {
+                        start: { line: 0, character: 0 },
+                        end: { line: 0, character: 1 }
+                    },
                     line: 0,
                     column: 0
                 }
@@ -66,57 +93,130 @@ function parseJRefDocument(fileContent) {
     }
 }
 
-function extractReferences(parsedContent, fileLocation) {
+function extractReferencesWithRanges(fileContent, fileLocation) {
     const references = [];
-    traverse(parsedContent, [], references, fileLocation);
+    const lineStarts = buildLineStarts(fileContent);
+
+    const parseErrors = [];
+    const astRoot = parseTree(fileContent, parseErrors, {
+        allowTrailingComma: false,
+        disallowComments: true
+    });
+
+    if (!astRoot || parseErrors.length > 0) {
+        return references;
+    }
+
+    function traverseNode(node, path = []) {
+        if (!node) {
+            return;
+        }
+
+        if (node.type === 'array') {
+            const children = node.children || [];
+            children.forEach((child, index) => {
+                traverseNode(child, [...path, index]);
+            });
+            return;
+        }
+
+        if (node.type === 'object') {
+            const children = node.children || [];
+            for (const child of children) {
+                traverseNode(child, path);
+            }
+            return;
+        }
+
+        if (node.type === 'property') {
+            const keyNode = node.children && node.children[0];
+            const valueNode = node.children && node.children[1];
+            const key = keyNode ? keyNode.value : null;
+
+            if (key === '$ref' && valueNode && valueNode.type === 'string') {
+                const refValue = String(valueNode.value);
+                const startOffset = valueNode.offset;
+                const rawLength = valueNode.length;
+                const endOffset = startOffset + rawLength;
+
+                references.push({
+                    refValue,
+                    path: [...path, '$ref'],
+                    location: fileLocation,
+                    range: offsetLengthToRange(startOffset, rawLength, lineStarts),
+                    startOffset,
+                    endOffset,
+                    rawLength,
+                    valueLength: refValue.length
+                });
+            }
+
+            if (valueNode) {
+                traverseNode(valueNode, [...path, key]);
+            }
+        }
+    }
+
+    traverseNode(astRoot);
     return references;
 }
 
-function traverse(node, currentPath, references, fileLocation) {
-    if (node === null || typeof node !== 'object') {
-        return;
-    }
-
-    if (Array.isArray(node)) {
-        for (let i = 0; i < node.length; i++) {
-            traverse(node[i], [...currentPath, i], references, fileLocation);
-        }
-        return;
-    }
-
-    for (const [key, value] of Object.entries(node)) {
-        if (key === '$ref' && typeof value === 'string') {
-            references.push({
-                refValue: value,
-                path: [...currentPath, key],
-                location: fileLocation
-            });
-        }
-
-        traverse(value, [...currentPath, key], references, fileLocation);
+function mapParserErrorToMessage(error) {
+    switch (error) {
+        case 1:
+            return 'Unexpected end of JSON';
+        case 2:
+            return 'Unexpected token';
+        case 3:
+            return 'Invalid number format';
+        case 4:
+            return 'Property name expected';
+        case 5:
+            return 'Value expected';
+        case 6:
+            return 'Comma expected';
+        case 7:
+            return 'Colon expected';
+        default:
+            return 'Parsing error';
     }
 }
 
-function findReferencePosition(fileContent, refValue) {
-    if (typeof fileContent !== 'string' || typeof refValue !== 'string') {
-        return null;
-    }
-
-    const lines = fileContent.split('\n');
-    const target = '"' + refValue + '"';
-
-    for (let line = 0; line < lines.length; line++) {
-        const character = lines[line].indexOf(target);
-        if (character !== -1) {
-            return { line, character };
+function buildLineStarts(text) {
+    let lineStarts = [0];
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === '\n') {
+            lineStarts.push(i + 1);
         }
     }
 
-    return null;
+    return lineStarts;
+}
+
+function offsetToPosition(offset, lineStarts) {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        if (lineStarts[mid] > offset) {
+            high = mid - 1;
+        } else {
+            low = mid + 1;
+        }
+    }
+
+    const line = Math.max(0, high);
+    const character = offset - lineStarts[line];
+    return { line, character };
+}
+
+function offsetLengthToRange(offset, length, lineStarts) {
+    const start = offsetToPosition(offset, lineStarts);
+    const end = offsetToPosition(offset + length, lineStarts);
+    return { start, end };
 }
 
 module.exports = {
     parseJRefDocument,
-    extractReferences,
-    findReferencePosition
+    extractReferencesWithRanges,
 };
