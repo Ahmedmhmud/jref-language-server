@@ -7,6 +7,7 @@ const {
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { parseJRefDocument, extractReferencesWithRanges } = require('../utils/documentParser');
 const { resolveReference } = require('../utils/referenceResolver');
+const { uriToFilePath, filePathToUri } = require('../utils/uriUtils');
 const { cache } = require('../utils/cache');
 
 const connection = createConnection(ProposedFeatures.all);
@@ -17,10 +18,11 @@ connection.onInitialize((params) => {
     if (params.workspaceFolders && params.workspaceFolders.length > 0) {
         rootPaths = params.workspaceFolders
             .map((folder) => folder.uri)
-            .filter((uri) => typeof uri === 'string' && uri.startsWith('file://'))
-            .map((uri) => uri.replace('file://', ''));
-    } else if (typeof params.rootUri === 'string' && params.rootUri.startsWith('file://')) {
-        rootPaths = [params.rootUri.replace('file://', '')];
+            .map((uri) => uriToFilePath(uri))
+            .filter((filePath) => typeof filePath === 'string');
+    } else if (typeof params.rootUri === 'string') {
+        const rootPath = uriToFilePath(params.rootUri);
+        rootPaths = rootPath ? [rootPath] : [];
     } else {
         rootPaths = [];
     }
@@ -56,7 +58,6 @@ connection.onDefinition((params) => {
         return null;
     }
 
-    const currentDocPath = uri.replace('file://', '');
     const references = cache.getReferences(uri);
     if (!Array.isArray(references) || references.length === 0) {
         return null;
@@ -75,13 +76,18 @@ connection.onDefinition((params) => {
         return null;
     }
 
-    const resolutionResult = resolveReference(matchingRef.refValue, currentDocPath, rootPaths);
+    const resolutionResult = resolveReference(matchingRef.refValue, uri, rootPaths);
     if (!resolutionResult.ok || !resolutionResult.targetPath) {
         return null;
     }
 
+    const targetUri = filePathToUri(resolutionResult.targetPath);
+    if (!targetUri) {
+        return null;
+    }
+
     return {
-        uri: 'file://' + resolutionResult.targetPath,
+        uri: targetUri,
         range: {
             start: { line: 0, character: 0 },
             end: { line: 0, character: 0 }
@@ -107,8 +113,7 @@ function processDocument(fileContent, uri) {
     cache.setDocument(uri, parsedDoc);
     const references = extractReferencesWithRanges(fileContent, parsedAst, uri);
     cache.setReferences(uri, references);
-    const currentDocPath = uri.replace('file://', '');
-    const diagnostics = validateReferences(references, currentDocPath, rootPaths);
+    const diagnostics = validateReferences(references, uri, rootPaths);
     sendDiagnostics(uri, diagnostics);
 }
 
@@ -119,21 +124,30 @@ function sendDiagnostics(uri, diagnostics = []) {
     });
 }
 
-function validateReferences(references, currentDocPath, allowedRoots) {
+function validateReferences(references, currentDocUri, allowedRoots) {
     const diagnostics = [];
 
     for (const ref of references) {
-        const resolutionResult = resolveReference(ref.refValue, currentDocPath, allowedRoots);
-        if (resolutionResult.ok) {
+        const resolutionResult = resolveReference(ref.refValue, currentDocUri, allowedRoots);
+
+        if (!resolutionResult.ok) {
+            diagnostics.push({
+                severity: 1,
+                range: ref.range,
+                message: mapResolutionReasonToMessage(resolutionResult.reason, ref.refValue),
+                source: 'jref-ls'
+            });
             continue;
         }
 
-        diagnostics.push({
-            severity: 1,
-            range: ref.range,
-            message: mapResolutionReasonToMessage(resolutionResult.reason, ref.refValue),
-            source: 'jref-ls'
-        });
+        if (resolutionResult.warningReason === 'file_uri_discouraged') {
+            diagnostics.push({
+                severity: 2,
+                range: ref.range,
+                message: mapResolutionReasonToMessage(resolutionResult.warningReason, ref.refValue),
+                source: 'jref-ls'
+            });
+        }
     }
 
     return diagnostics;
@@ -152,8 +166,12 @@ function mapResolutionReasonToMessage(reason, refValue) {
         return `Absolute reference paths are blocked: ${refValue}`;
     }
 
-    if (reason === 'scheme_not_allowed') {
-        return `URI schemes in $ref are not allowed: ${refValue}`;
+    if (reason === 'scheme_not_supported') {
+        return `URI scheme is valid but not supported by this server yet: ${refValue}`;
+    }
+
+    if (reason === 'file_uri_discouraged') {
+        return `Using file: URIs in references is discouraged; prefer relative references: ${refValue}`;
     }
 
     if (reason === 'invalid_ref') {

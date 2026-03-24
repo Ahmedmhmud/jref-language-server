@@ -1,8 +1,9 @@
 const fs = require('fs');
 const path = require('path');
+const { fileURLToPath } = require('url');
 
-function resolveReference(refValue, currentDocumentPath, allowedRoots) {
-    if (typeof refValue !== 'string' || typeof currentDocumentPath !== 'string' || !Array.isArray(allowedRoots) || allowedRoots.length === 0) {
+function resolveReference(refValue, currentDocumentUri, allowedRoots) {
+    if (typeof refValue !== 'string' || typeof currentDocumentUri !== 'string' || !Array.isArray(allowedRoots) || allowedRoots.length === 0) {
         return makeFailResult('invalid_ref');
     }
 
@@ -11,22 +12,42 @@ function resolveReference(refValue, currentDocumentPath, allowedRoots) {
         return makeFailResult('invalid_ref');
     }
 
-    const refParts = trimmedRefValue.split('#', 2);
-    const rawRefPath = refParts[0];
-    const rawFragment = refParts[1] || '';
-    const refPath = rawRefPath.trim();
-
-    if (refPath.length === 0) {
-        return makeFailResult('invalid_ref');
-    }
-
-    const securityCheckResult = securePath(refPath);
+    const securityCheckResult = securePath(trimmedRefValue);
     if (!securityCheckResult.ok) {
         return makeFailResult(securityCheckResult.reason);
     }
 
-    const currentFileDirectory = path.dirname(path.normalize(currentDocumentPath));
-    const resolvedTargetPath = path.normalize(path.resolve(currentFileDirectory, refPath));
+    let baseUrl;
+    try {
+        baseUrl = new URL(currentDocumentUri);
+    } catch (_error) {
+        return makeFailResult('invalid_ref');
+    }
+
+    let resolvedUrl;
+    try {
+        resolvedUrl = new URL(trimmedRefValue, baseUrl);
+    } catch (_error) {
+        return makeFailResult('invalid_ref');
+    }
+
+    const scheme = resolvedUrl.protocol.replace(':', '').toLowerCase();
+    if (scheme === 'http' || scheme === 'https') {
+        return makeFailResult('scheme_not_supported');
+    }
+
+    if (scheme !== 'file') {
+        return makeFailResult('scheme_not_supported');
+    }
+
+    let resolvedTargetPath;
+    try {
+        resolvedTargetPath = path.normalize(fileURLToPath(resolvedUrl));
+    } catch (_error) {
+        return makeFailResult('invalid_ref');
+    }
+
+    const explicitFileSchemeInput = /^file:/i.test(trimmedRefValue);
 
     const validRoots = allowedRoots
         .filter((rootPath) => typeof rootPath === 'string' && rootPath.trim().length > 0)
@@ -45,23 +66,28 @@ function resolveReference(refValue, currentDocumentPath, allowedRoots) {
         return makeFailResult('not_found');
     }
 
+    const rawFragment = resolvedUrl.hash && resolvedUrl.hash.startsWith('#')
+        ? resolvedUrl.hash.slice(1)
+        : null;
+
     return {
         ok: true,
         reason: 'ok',
         targetPath: resolvedTargetPath,
-        fragment: rawFragment || null
+        fragment: rawFragment,
+        warningReason: explicitFileSchemeInput ? 'file_uri_discouraged' : null
     };
 }
 
-function securePath(refPath) {
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(refPath)) {
+function securePath(refInput) {
+    if (typeof refInput !== 'string') {
         return {
             ok: false,
-            reason: 'scheme_not_allowed'
+            reason: 'invalid_ref'
         };
     }
 
-    if (path.isAbsolute(refPath)) {
+    if (path.isAbsolute(refInput) || /^[a-zA-Z]:[\\/]/.test(refInput)) {
         return {
             ok: false,
             reason: 'absolute_ref_blocked'
@@ -85,7 +111,8 @@ function makeFailResult(reason) {
         ok: false,
         reason,
         targetPath: null,
-        fragment: null
+        fragment: null,
+        warningReason: null
     };
 }
 
