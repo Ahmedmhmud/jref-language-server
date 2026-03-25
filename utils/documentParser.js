@@ -152,6 +152,69 @@ function extractReferencesWithRanges(fileContent, astRoot, fileLocation) {
     return references;
 }
 
+function findNodeRangeByPointer(fileContent, astRoot, pointerTokens) {
+    if (!astRoot || !Array.isArray(pointerTokens)) {
+        return null;
+    }
+
+    const lineStarts = buildLineStarts(fileContent);
+    const targetNode = nodeTraverseByPointer(astRoot, pointerTokens);
+    
+    if (!targetNode) {
+        return null;
+    }
+
+    if (pointerTokens.length === 0) {
+        const offset = astRoot.offset || 0;
+        const length = astRoot.length || 0;
+        return offsetLengthToRange(offset, length, lineStarts);
+    }
+
+    const offset = targetNode.offset || 0;
+    const length = targetNode.length || 0;
+    return offsetLengthToRange(offset, length, lineStarts);
+}
+
+function nodeTraverseByPointer(astNode, pointerTokens) {
+    if (!astNode || pointerTokens.length === 0) {
+        return astNode;
+    }
+
+    const currentToken = pointerTokens[0];
+    const remainingTokens = pointerTokens.slice(1);
+
+    if (astNode.type === 'array') {
+        const index = parseInt(currentToken, 10);
+        if (isNaN(index) || !astNode.children || index < 0 || index >= astNode.children.length) {
+            return null;
+        }
+        const child = astNode.children[index];
+        return nodeTraverseByPointer(child, remainingTokens);
+    }
+
+    if (astNode.type === 'object') {
+        const children = astNode.children || [];
+        for (const child of children) {
+            if (child.type === 'property' && child.children && child.children.length >= 2) {
+                const keyNode = child.children[0];
+                const valueNode = child.children[1];
+                const key = keyNode ? keyNode.value : null;
+
+                if (key === currentToken) {
+                    return nodeTraverseByPointer(valueNode, remainingTokens);
+                }
+            }
+        }
+        return null;
+    }
+
+    if (remainingTokens.length === 0) {
+        return astNode;
+    }
+
+    return null;
+}
+
 function mapParserErrorToMessage(error) {
     switch (error) {
         case 1:
@@ -210,4 +273,5 @@ function offsetLengthToRange(offset, length, lineStarts) {
 module.exports = {
     parseJRefDocument,
     extractReferencesWithRanges,
+    findNodeRangeByPointer
 };
