@@ -5,10 +5,11 @@ const {
     TextDocumentSyncKind
 } = require('vscode-languageserver/node');
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const { parseJRefDocument, extractReferencesWithRanges } = require('../utils/documentParser');
+const { parseJRefDocument, extractReferencesWithRanges, findNodeRangeByPointer } = require('../utils/documentParser');
 const { resolveReference } = require('../utils/referenceResolver');
 const { uriToFilePath, filePathToUri } = require('../utils/uriUtils');
 const { cache } = require('../utils/cache');
+const { parseFragment } = require('../utils/fragmentUtils');
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -86,12 +87,29 @@ connection.onDefinition((params) => {
         return null;
     }
 
+    let range = {
+        start: { line: 0, character: 0 },
+        end: { line: 0, character: 0 }
+    };
+
+    const fragmentParsed = parseFragment(resolutionResult.fragment || '');
+    if (fragmentParsed.status === 'ok' && fragmentParsed.kind === 'pointer' && fragmentParsed.tokens.length > 0) {
+        const targetDoc = documents.get(targetUri);
+        if (targetDoc) {
+            const targetContent = targetDoc.getText();
+            const targetParsed = parseJRefDocument(targetContent);
+            if (targetParsed.success && targetParsed.ast) {
+                const pointerRange = findNodeRangeByPointer(targetContent, targetParsed.ast, fragmentParsed.tokens);
+                if (pointerRange) {
+                    range = pointerRange;
+                }
+            }
+        }
+    }
+
     return {
         uri: targetUri,
-        range: {
-            start: { line: 0, character: 0 },
-            end: { line: 0, character: 0 }
-        }
+        range
     };
 });
 
