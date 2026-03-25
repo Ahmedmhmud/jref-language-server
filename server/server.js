@@ -168,7 +168,37 @@ function validateReferences(references, currentDocUri, allowedRoots) {
         }
     }
 
-    return diagnostics;
+    return deduplicateDiagnostics(diagnostics);
+}
+
+function deduplicateDiagnostics(diagnostics) {
+    const byKey = new Map();
+
+    for (const d of diagnostics) {
+        const key = [
+            d.source || '',
+            d.message || '',
+            d.range?.start?.line ?? -1,
+            d.range?.start?.character ?? -1,
+            d.range?.end?.line ?? -1,
+            d.range?.end?.character ?? -1
+        ].join('|');
+
+        const existing = byKey.get(key);
+
+        if (!existing) {
+            byKey.set(key, d);
+            continue;
+        }
+
+        const existingSeverity = existing.severity ?? 4;
+        const nextSeverity = d.severity ?? 4;
+        if (nextSeverity < existingSeverity) {
+            byKey.set(key, d);
+        }
+    }
+
+    return Array.from(byKey.values());
 }
 
 function mapResolutionReasonToMessage(reason, refValue) {
