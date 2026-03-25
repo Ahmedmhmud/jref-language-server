@@ -178,6 +178,10 @@ function mapResolutionReasonToMessage(reason, refValue) {
         return `Invalid reference: ${refValue}`;
     }
 
+    if (reason === 'target_type_not_allowed') {
+        return `Referenced target must be a .jref document (only .jref files are allowed): ${refValue}`;
+    }
+
     return `Cannot resolve reference: ${refValue}`;
 }
 

@@ -20,6 +20,7 @@
   "homepage": "https://github.com/Ahmedmhmud/jref-language-server#readme",
   "dependencies": {
     "jsonc-parser": "^3.3.1",
+    "jsonpointer": "^5.0.1",
     "vscode-languageserver": "^9.0.1",
     "vscode-languageserver-textdocument": "^1.0.12"
   }
