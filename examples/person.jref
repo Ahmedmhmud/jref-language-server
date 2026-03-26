@@ -1,4 +1,13 @@
 {
   "name": "Jason",
-  "address": { "$ref": "address.jref" }
+  "address": { 
+    "$ref": "address.jref",
+    "$ref": "file:address.jref",
+    "$ref": "../address.jref",
+    "$ref": "city.jref",
+    "$ref": "address.jref#/notExisted",
+    "$ref": "address.jref#/city"
+  },
+  "foo": { "$ref": "#/bar" },
+  "bar": { "$ref": "#/foo" }
 }

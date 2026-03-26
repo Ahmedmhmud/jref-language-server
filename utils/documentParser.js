@@ -1,4 +1,4 @@
-const { parseTree, getNodeValue } = require('jsonc-parser');
+const { parseTree, getNodeValue, ParseErrorCode } = require('jsonc-parser');
 
 function parseJRefDocument(fileContent) {
     if (typeof fileContent !== 'string') {
@@ -215,22 +215,47 @@ function nodeTraverseByPointer(astNode, pointerTokens) {
     return null;
 }
 
-function mapParserErrorToMessage(error) {
-    switch (error) {
-        case 1:
-            return 'Unexpected end of JSON';
-        case 2:
-            return 'Unexpected token';
-        case 3:
-            return 'Invalid number format';
-        case 4:
+function mapParserErrorToMessage(errorCode) {
+    switch (errorCode) {
+        case ParseErrorCode.UnexpectedEndOfComment:
+            return 'Unexpected end of comment';
+
+        case ParseErrorCode.UnexpectedEndOfString:
+            return 'Unexpected end of string';
+
+        case ParseErrorCode.UnexpectedEndOfNumber:
+            return 'Unexpected end of number';
+
+        case ParseErrorCode.InvalidUnicode:
+            return 'Invalid unicode sequence';
+
+        case ParseErrorCode.InvalidEscapeCharacter:
+            return 'Invalid escape character';
+
+        case ParseErrorCode.InvalidCharacter:
+            return 'Invalid character';
+
+        case ParseErrorCode.PropertyNameExpected:
             return 'Property name expected';
-        case 5:
+
+        case ParseErrorCode.ValueExpected:
             return 'Value expected';
-        case 6:
-            return 'Comma expected';
-        case 7:
+
+        case ParseErrorCode.ColonExpected:
             return 'Colon expected';
+
+        case ParseErrorCode.CommaExpected:
+            return 'Comma expected';
+
+        case ParseErrorCode.CloseBraceExpected:
+            return 'Closing brace expected';
+
+        case ParseErrorCode.CloseBracketExpected:
+            return 'Closing bracket expected';
+
+        case ParseErrorCode.EndOfFileExpected:
+            return 'End of file expected';
+
         default:
             return 'Parsing error';
     }

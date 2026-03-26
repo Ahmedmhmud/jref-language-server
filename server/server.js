@@ -102,6 +102,8 @@ connection.onDefinition((params) => {
                 const pointerRange = findNodeRangeByPointer(targetContent, targetParsed.ast, fragmentParsed.tokens);
                 if (pointerRange) {
                     range = pointerRange;
+                } else {
+                    return null;
                 }
             }
         }
