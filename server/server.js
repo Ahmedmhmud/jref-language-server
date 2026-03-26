@@ -4,6 +4,7 @@ const {
     ProposedFeatures,
     TextDocumentSyncKind
 } = require('vscode-languageserver/node');
+const fs = require('fs');
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { parseJRefDocument, extractReferencesWithRanges, findNodeRangeByPointer } = require('../utils/documentParser');
 const { resolveReference } = require('../utils/referenceResolver');
@@ -87,25 +88,39 @@ connection.onDefinition((params) => {
         return null;
     }
 
-    let range = null;
     const fragmentParsed = parseFragment(resolutionResult.fragment || '');
-    if (fragmentParsed.status === 'ok' && fragmentParsed.kind === 'pointer' && fragmentParsed.tokens.length > 0) {
-        const targetDoc = documents.get(targetUri);
-        if (targetDoc) {
-            const targetContent = targetDoc.getText();
-            const targetParsed = parseJRefDocument(targetContent);
-            if (targetParsed.success && targetParsed.ast) {
-                const pointerRange = findNodeRangeByPointer(targetContent, targetParsed.ast, fragmentParsed.tokens);
-                if (pointerRange) {
-                    range = pointerRange;
-                }
+    if (fragmentParsed.status === 'empty' || (fragmentParsed.status === 'ok' && fragmentParsed.kind === 'root')) {
+        return {
+            uri: targetUri,
+            range: {
+                start: { line: 0, character: 0 },
+                end: { line: 0, character: 0 }
             }
-        }
+        };
+    }
+
+    if (fragmentParsed.status !== 'ok' || fragmentParsed.kind !== 'pointer') {
+        return null;
+    }
+
+    const targetContent = getTargetContent(targetUri, resolutionResult.targetPath);
+    if (typeof targetContent !== 'string') {
+        return null;
+    }
+
+    const targetParsed = parseJRefDocument(targetContent);
+    if (!targetParsed.success || !targetParsed.ast) {
+        return null;
+    }
+
+    const pointerRange = findNodeRangeByPointer(targetContent, targetParsed.ast, fragmentParsed.tokens);
+    if (!pointerRange) {
+        return null;
     }
 
     return {
         uri: targetUri,
-        range
+        range: pointerRange
     };
 });
 
@@ -238,6 +253,19 @@ function mapParseErrorsToDiagnostics(uri, errors) {
     }));
 
     sendDiagnostics(uri, diagnostics);
+}
+
+function getTargetContent(targetUri, targetPath) {
+    const openDoc = documents.get(targetUri);
+    if (openDoc) {
+        return openDoc.getText();
+    }
+
+    try {
+        return fs.readFileSync(targetPath, 'utf8');
+    } catch (_error) {
+        return null;
+    }
 }
 
 documents.listen(connection);

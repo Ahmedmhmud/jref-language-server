@@ -6,7 +6,8 @@
     "$ref": "../address.jref",
     "$ref": "city.jref",
     "$ref": "address.jref#/notExisted",
-    "$ref": "address.jref#/city"
+    "$ref": "address.jref#/city",
+    "$ref": "phone.json"
   },
   "foo": { "$ref": "#/bar" },
   "bar": { "$ref": "#/foo" }
