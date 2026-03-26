@@ -87,11 +87,7 @@ connection.onDefinition((params) => {
         return null;
     }
 
-    let range = {
-        start: { line: 0, character: 0 },
-        end: { line: 0, character: 0 }
-    };
-
+    let range = null;
     const fragmentParsed = parseFragment(resolutionResult.fragment || '');
     if (fragmentParsed.status === 'ok' && fragmentParsed.kind === 'pointer' && fragmentParsed.tokens.length > 0) {
         const targetDoc = documents.get(targetUri);
@@ -102,8 +98,6 @@ connection.onDefinition((params) => {
                 const pointerRange = findNodeRangeByPointer(targetContent, targetParsed.ast, fragmentParsed.tokens);
                 if (pointerRange) {
                     range = pointerRange;
-                } else {
-                    return null;
                 }
             }
         }
